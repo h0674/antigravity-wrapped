@@ -3,6 +3,13 @@
   "version": "1.0.0",
   "description": "Your year with Google Antigravity, told like Spotify Wrapped. 100% local, zero dependencies.",
   "type": "module",
+  "files": [
+    "scripts/",
+    "assets/",
+    "SKILL.md",
+    "README.md",
+    "LICENSE"
+  ],
   "bin": {
     "antigravity-wrapped": "./scripts/wrapped.mjs"
   },

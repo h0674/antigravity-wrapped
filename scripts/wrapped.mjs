@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
-import { execSync, spawn } from 'node:child_process';
+import { execSync, spawn, spawnSync } from 'node:child_process';
 import { loadMetadata } from './metadata.mjs';
 import { dayKey } from './common.mjs';
 
@@ -541,10 +541,24 @@ log('');
 log(`Done. ${t.prompts.toLocaleString()} prompts, ${t.activeHours.toLocaleString()} hours, ${t.activeDays} active days, top model ${models[0]?.name || 'n/a'}, personality ${persona.name}.`);
 console.log(htmlPath);
 
-if (OPEN) {
+function openInBrowser(targetPath) {
   try {
-    if (process.platform === 'win32') spawn('cmd', ['/c', 'start', '', htmlPath], { detached: true, stdio: 'ignore' }).unref();
-    else if (process.platform === 'darwin') spawn('open', [htmlPath], { detached: true, stdio: 'ignore' }).unref();
-    else spawn('xdg-open', [htmlPath], { detached: true, stdio: 'ignore' }).unref();
+    if (process.platform === 'win32') {
+      const escaped = targetPath.replace(/'/g, "''");
+      const r = spawnSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath '${escaped}'`],
+        { stdio: 'ignore', windowsHide: true },
+      );
+      if (r.error || r.status !== 0) {
+        spawnSync('explorer.exe', [targetPath], { stdio: 'ignore', windowsHide: true });
+      }
+    } else if (process.platform === 'darwin') {
+      spawnSync('open', [targetPath], { stdio: 'ignore' });
+    } else {
+      spawn('xdg-open', [targetPath], { detached: true, stdio: 'ignore' }).unref();
+    }
   } catch {}
 }
+
+if (OPEN) openInBrowser(htmlPath);
