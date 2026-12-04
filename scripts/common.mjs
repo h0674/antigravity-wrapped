@@ -58,12 +58,14 @@ export function unquoteArg(val) {
 export function newAgg() {
   return {
     files: 0, bytes: 0, subagentFiles: 0,
-    models: {},               // model -> { msgs, input, output, cacheRead, cacheWrite }
+    models: {},               // model -> { msgs, msgsWithTokens, input, output, cacheRead, cacheWrite }
+    convModelMeta: [],
     tools: {}, skills: {}, slash: {}, mcp: {}, agentTypes: {}, langs: {},
     hours: new Array(24).fill(0), weekdays: new Array(7).fill(0),
-    days: {},                 // YYYY-MM-DD -> { prompts, msgs, minutes, tokens, sessions }
+    days: {},                 // YYYY-MM-DD -> { prompts, msgs, minutes, tokens, sessions, turnsTotal, turnsWithTokens }
     sessions: [],
     prompts: 0, promptWords: 0, slashPrompts: 0,
+    turnsTotal: 0, turnsWithTokens: 0,
     please: 0, thanks: 0, sorry: 0, swears: 0, pushback: 0, allCaps: 0, questions: 0, wow: 0,
     interrupts: 0, toolErrors: 0,
     absolutelyRight: 0, greatQuestion: 0, replyWords: 0, thinkingWords: 0, assistantTurns: 0,

@@ -168,9 +168,16 @@ body{display:grid;place-items:center;transition:background .8s ease}
 /* ============================== data ============================== */
 const DEMO = {
   year: 2026, name: "Alex",
-  coverage: { firstDay: "2026-02-10", lastDay: "2026-12-04", partial: false, files: 120 },
+  coverage: {
+    firstDay: "2026-02-10", lastDay: "2026-12-04", transcriptFirstDay: "2026-02-10",
+    partial: false, files: 120, legacySessions: 0,
+    tokenCoverage: 1, turnsWithTokens: 11200, turnsTotal: 11200,
+    tokenFirstDay: "2026-02-10", effectiveTokenDays: 78,
+    modelCoverage: 1, unattributedTurns: 0,
+  },
   totals: {
-    sessions: 96, prompts: 640, replies: 11200, activeHours: 142, minutes: 8520, agentHours: 198,
+    sessions: 96, transcriptSessions: 96, legacySessions: 0, sessionsWithTokens: 96,
+    prompts: 640, replies: 11200, activeHours: 142, minutes: 8520, agentHours: 198,
     activeDays: 78, longestStreak: 19, streakEnd: "2026-11-28",
     tokens: 1688421215, input: 96520575, output: 8571741, cacheRead: 1583328899, cacheWrite: 0,
     replyWords: 182715, thinkingWords: 426011, promptWords: 28400, linesWritten: 64200, filesTouched: 890,
@@ -449,10 +456,11 @@ if (D.firstPrompt) {
     ${shapes([{ k: 'grid', x: 62, y: 6, w: 36, c: '#C8F43A', o: .5 }, { k: 'half', x: -8, y: 80, w: 56, c: '#E2653A', t: 15 }])}
     <div class="content">
       <div class="kicker a" style="--d:.1s">Where it started</div>
-      <div class="h2 a mt1" style="--d:.2s">${dateLong(fp.date)}. Your first prompt of ${YEAR}:</div>
+      <div class="h2 a mt1" style="--d:.2s">${dateLong(fp.date)}. Your first${D.coverage?.legacySessions ? ' logged' : ''} prompt of ${YEAR}:</div>
       <div class="term a mt3" style="--d:.6s"><div class="top"><i></i><i></i><i></i></div><pre><span style="color:#E2653A">&gt; </span><span id="typed"></span><span class="cur"></span></pre></div>
       <div class="spacer"></div>
       <div class="body a" style="--d:1.2s">${fp.project ? 'In <b>' + esc(fp.project) + '</b>. ' : ''}Everything after this started with that one line.</div>
+      ${D.coverage?.legacySessions && D.coverage?.firstDay ? `<div class="foot a" style="--d:1.6s">Earlier history starts ${dateLong(D.coverage.firstDay)} (${fmt(D.coverage.legacySessions)} older sessions used Antigravity's pre-JSONL format).</div>` : ''}
     </div>`,
     enter(el) {
       const s = fp.text.length > 150 ? fp.text.slice(0, 147) + '...' : fp.text;
@@ -598,6 +606,7 @@ if (topModel) {
       <div class="spacer"></div>
       ${others.length ? `<div class="kicker a" style="--d:1.3s">The rest of your lineup</div>
       <div class="sbars mt2">${others.map((m, i) => `<div class="sbar a" style="--d:${1.4 + i * .14}s"><div class="head"><span class="lab">${i + 2}. ${esc(m.name)}</span><span class="val">${pct(m.share)}</span></div><div class="track" style="background:rgba(22,20,18,.12)"><span class="fill" data-w="${Math.max(4, m.share / maxShare * 100)}" style="background:#161412"></span></div></div>`).join('')}</div>` : ''}
+      ${(D.coverage?.modelCoverage ?? 1) < 0.9 ? `<div class="foot a" style="--d:1.9s">Model name was logged on ${pct(D.coverage.modelCoverage)} of turns (${fmt(D.coverage.unattributedTurns)} older turns had no model recorded).</div>` : ''}
     </div>`
   });
 }
@@ -810,11 +819,13 @@ if ((T.tokens || 0) > 0) {
   const tot = T.tokens || 1;
   const tIn = T.input || 0, tCache = T.cacheRead || 0, tOut = T.output || 0;
   const cacheHitPct = tIn + tCache > 0 ? Math.round((tCache / (tIn + tCache)) * 100) : 0;
-  const avgPerSess = Math.round(tot / Math.max(1, T.sessions || 1));
+  const trackedSess = T.sessionsWithTokens || T.sessions || 1;
+  const avgPerSess = Math.round(tot / Math.max(1, trackedSess));
   const fIn = tIn > 0 ? Math.max(4, (tIn / tot) * 100) : 0;
   const fCache = tCache > 0 ? Math.max(4, (tCache / tot) * 100) : 0;
   const fOut = tOut > 0 ? Math.max(4, (tOut / tot) * 100) : 0;
   const ttm = D.topTokenModel;
+  const tokPartial = (D.coverage?.tokenCoverage ?? 1) < 0.9;
   add({
     id: 'tokens', theme: 'forest', dur: 9500, energy: 4, cue: 'impact', html: () => `
     ${shapes([{ k: 'circle', x: 64, y: -6, w: 48, c: '#FFC53D', o: .18, t: 18 }, { k: 'grid', x: -8, y: 74, w: 36, c: '#A3F0C4', o: .25 }])}
@@ -831,10 +842,11 @@ if ((T.tokens || 0) > 0) {
         <div class="tile pop" style="--d:.9s;background:#161412;color:#FFC53D;min-height:24cqw"><b>${short(tIn)}</b><span>fresh input tokens</span><em>Prompt &amp; context</em></div>
         <div class="tile pop" style="--d:1.05s;background:#A3F0C4;color:#161412;min-height:24cqw"><b>${short(tCache)}</b><span>cache read tokens</span><em>${cacheHitPct}% cache hit rate</em></div>
         <div class="tile pop" style="--d:1.2s;background:#FF7AB8;color:#161412;min-height:24cqw"><b>${short(tOut)}</b><span>output tokens</span><em>Code, text &amp; thinking</em></div>
-        <div class="tile pop" style="--d:1.35s;background:#FFF6EA;color:#161412;min-height:24cqw"><b>${short(avgPerSess)}</b><span>tokens per session</span><em>Across ${fmt(T.sessions)} sessions</em></div>
+        <div class="tile pop" style="--d:1.35s;background:#FFF6EA;color:#161412;min-height:24cqw"><b>${short(avgPerSess)}</b><span>tokens per session</span><em>Across ${fmt(trackedSess)} ${T.sessionsWithTokens && T.sessionsWithTokens < T.sessions ? 'tracked ' : ''}sessions</em></div>
       </div>
       <div class="spacer"></div>
       ${ttm ? `<div class="body a" style="--d:1.7s">Biggest token consumer: <b>${esc(ttm.name)}</b> (${short(ttm.tokens)} tokens · ${pct(ttm.share)}).</div>` : ''}
+      ${tokPartial ? `<div class="foot a" style="--d:1.9s">Token counts were recorded on ${pct(D.coverage.tokenCoverage)} of turns${D.coverage.tokenFirstDay ? ' (since ' + dateLong(D.coverage.tokenFirstDay) + ')' : ''}. Older Antigravity turns logged 0 tokens.</div>` : ''}
     </div>`
   });
 }
@@ -848,9 +860,11 @@ if ((D.value?.usd || 0) > 0) {
       <div class="kicker a" style="--d:.1s">The bill you didn't pay</div>
       <div class="h2 a mt1" style="--d:.2s">At API list prices, your year with Antigravity was worth</div>
       <div class="big a" style="--d:.5s;color:#FFC53D;font-size:${D.value.usd >= 100000 ? 19 : 23}cqw;margin-top:3cqw">$<span data-count="${D.value.usd}">0</span></div>
-      <div class="h3 a mt2" style="--d:1.3s">That's about $${fmt(D.value.perActiveDay)} for every active day, across ${short(T.tokens)} tokens.</div>
+      <div class="h3 a mt2" style="--d:1.3s">That's about $${fmt(D.value.perActiveDay)} for every ${D.coverage?.tokenCoverage < 0.9 ? 'token-tracked day' : 'active day'}, across ${short(T.tokens)} tokens.</div>
       <div class="spacer"></div>
-      <div class="foot a" style="--d:1.8s">Estimate: your token counts times reference API list rates per model family. If you're on a plan or quota, this is not what you paid.</div>
+      <div class="foot a" style="--d:1.8s">${D.coverage?.tokenCoverage < 0.9
+        ? `Covers ${pct(D.coverage.tokenCoverage)} of turns with logged token telemetry${D.coverage.tokenFirstDay ? ' (since ' + dateLong(D.coverage.tokenFirstDay) + ')' : ''}. Older turns without token counts aren't included.`
+        : `Estimate: your token counts times reference API list rates per model family. If you're on a plan or quota, this is not what you paid.`}</div>
     </div>`
   });
 }
@@ -867,7 +881,9 @@ if (D.value?.topPct != null) {
       <div class="h2 a" style="--d:.7s">of AI agent power users.</div>
       <div class="dots mt3 a" style="--d:1s">${Array.from({ length: 1000 }, (_, i) => `<i class="${i < lit ? 'me' : ''}"></i>`).reverse().join('')}</div>
       <div class="spacer"></div>
-      <div class="foot a" style="--d:1.6s">Estimated from your daily token intensity against typical AI coding agent spend (~$13/day average, under $30 for 90% of developers). Each dot is 1 in 1,000.</div>
+      <div class="foot a" style="--d:1.6s">${D.coverage?.tokenCoverage < 0.9
+        ? `Estimated from your ${fmt(Math.round(D.coverage.effectiveTokenDays || 1))} token-tracked days (~$${fmt(D.value.perActiveDay)}/day) against typical AI coding agent spend (~$13/day avg, &lt;$30 for 90%). Each dot is 1 in 1,000.`
+        : `Estimated from your daily token intensity against typical AI coding agent spend (~$13/day average, under $30 for 90% of developers). Each dot is 1 in 1,000.`}</div>
     </div>`
   });
 }
@@ -908,6 +924,7 @@ add({
     <img class="cardimg mt1 pop" style="--d:.2s" id="cardImg" alt="Your Antigravity Wrapped summary card">
     <div class="swatches" id="swatches"></div>
     <div class="actions"><button id="saveBtn">Save image</button><button class="ghost" id="shareBtn">Share</button><button class="ghost" id="replayBtn">Replay</button></div>
+    ${D.coverage?.legacySessions > 0 && D.coverage?.transcriptFirstDay ? `<div class="foot" style="text-align:center;margin-top:2cqw">Includes ${fmt(D.coverage.legacySessions)} earlier pre-JSONL sessions on the calendar; detailed prompt/token logs start ${dateLong(D.coverage.transcriptFirstDay)}.</div>` : ''}
     <div class="unofficial">An unofficial fan project. Not affiliated with Google or Spotify.</div>
   </div>`,
   enter(el) { Card.mount(el); }

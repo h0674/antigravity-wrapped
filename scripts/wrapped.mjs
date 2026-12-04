@@ -53,6 +53,7 @@ if (!fs.existsSync(brainDir)) {
 
 const metaById = await loadMetadata(AG_DIR);
 const items = [];
+const hasTranscriptIds = new Set();
 let totalBytes = 0;
 
 for (const ent of fs.readdirSync(brainDir, { withFileTypes: true })) {
@@ -63,6 +64,7 @@ for (const ent of fs.readdirSync(brainDir, { withFileTypes: true })) {
   const compactPath = path.join(logsDir, 'transcript.jsonl');
   const file = fs.existsSync(fullPath) ? fullPath : (fs.existsSync(compactPath) ? compactPath : null);
   if (!file) continue;
+  hasTranscriptIds.add(convId);
   try {
     const st = fs.statSync(file);
     if (new Date(st.mtimeMs).getFullYear() < YEAR) continue;
@@ -118,7 +120,7 @@ log(`  scanned in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 function mergeAgg(acc, p) {
   for (const [k, v] of Object.entries(p)) {
     if (typeof v === 'number') acc[k] = (acc[k] || 0) + v;
-    else if (Array.isArray(v) && k === 'sessions') acc[k] = (acc[k] || []).concat(v);
+    else if (Array.isArray(v) && (k === 'sessions' || k === 'convModelMeta')) acc[k] = (acc[k] || []).concat(v);
     else if (Array.isArray(v)) acc[k] = (acc[k] || new Array(v.length).fill(0)).map((x, i) => x + v[i]);
     else if (k === 'firstPrompt') { if (v && (!acc[k] || v.ts < acc[k].ts)) acc[k] = v; }
     else if (k === 'longestPrompt') { if (v && (!acc[k] || v.words > acc[k].words)) acc[k] = v; }
@@ -142,6 +144,7 @@ A.hours ||= new Array(24).fill(0);
 A.weekdays ||= new Array(7).fill(0);
 A.prompts ||= 0;
 A.sessions ||= [];
+A.convModelMeta ||= [];
 A.days ||= {};
 A.models ||= {};
 
@@ -149,6 +152,95 @@ if (!A.prompts) {
   log(`\nNo Antigravity user prompts from ${YEAR} were found in ${brainDir}.`);
   log(`Older years: add --year ${YEAR - 1}.`);
   process.exit(2);
+}
+
+// ---------- cross-session model carry-forward ----------
+function reattributeUnknown(targetModel, stats) {
+  if (!targetModel || !stats) return;
+  const unk = A.models.unknown;
+  if (unk) {
+    for (const f of ['msgs', 'msgsWithTokens', 'input', 'output', 'cacheRead', 'cacheWrite']) {
+      unk[f] = Math.max(0, (unk[f] || 0) - (stats[f] || 0));
+    }
+  }
+  const dst = (A.models[targetModel] ||= { msgs: 0, msgsWithTokens: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  for (const f of ['msgs', 'msgsWithTokens', 'input', 'output', 'cacheRead', 'cacheWrite']) {
+    dst[f] = (dst[f] || 0) + (stats[f] || 0);
+  }
+}
+
+{
+  const modelByConvId = {};
+  for (const e of A.convModelMeta) {
+    if (e.lastKnownModel) modelByConvId[e.convId] = e.lastKnownModel;
+  }
+  // 1) Subagents inherit parent's model if unattributed
+  for (const e of A.convModelMeta) {
+    if (e.isSub && e.unknownStats && e.parentId && modelByConvId[e.parentId]) {
+      reattributeUnknown(modelByConvId[e.parentId], e.unknownStats);
+      e.unknownStats = null;
+    }
+  }
+  // 2) Main sessions inherit recent prior session's model within 7 days
+  const mainMeta = A.convModelMeta
+    .filter(e => !e.isSub && e.start)
+    .sort((a, b) => a.start - b.start);
+  let lastMainModel = null, lastMainEnd = 0;
+  for (const e of mainMeta) {
+    if (e.unknownStats && lastMainModel && (e.start - lastMainEnd <= 7 * 864e5)) {
+      reattributeUnknown(lastMainModel, e.unknownStats);
+      e.unknownStats = null;
+    }
+    if (e.lastKnownModel) {
+      lastMainModel = e.lastKnownModel;
+      lastMainEnd = e.end || e.start;
+    }
+  }
+}
+
+// ---------- legacy pre-JSONL session discovery (.pb / .db / bare brain dirs) ----------
+let legacySessions = 0;
+{
+  const convDir = path.join(AG_DIR, 'conversations');
+  const legacyIds = new Set();
+  if (fs.existsSync(convDir)) {
+    try {
+      for (const f of fs.readdirSync(convDir)) {
+        if (f.endsWith('.pb') || f.endsWith('.db')) legacyIds.add(f.slice(0, -3));
+      }
+    } catch {}
+  }
+  try {
+    for (const ent of fs.readdirSync(brainDir, { withFileTypes: true })) {
+      if (ent.isDirectory() && ent.name !== 'tempmediaStorage') legacyIds.add(ent.name);
+    }
+  } catch {}
+  for (const id of Object.keys(metaById)) legacyIds.add(id);
+
+  const fileEarliestMs = p => {
+    try {
+      const st = fs.statSync(p);
+      return (st.birthtimeMs && st.birthtimeMs > 0) ? Math.min(st.birthtimeMs, st.mtimeMs) : st.mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+
+  for (const id of legacyIds) {
+    if (hasTranscriptIds.has(id)) continue;
+    const m = metaById[id];
+    if (m?.isSubagent) continue;
+    const ts = m?.lastUserInputMs || m?.lastModifiedMs || m?.lastViewMs
+      || fileEarliestMs(path.join(convDir, id + '.pb'))
+      || fileEarliestMs(path.join(convDir, id + '.db'))
+      || fileEarliestMs(path.join(brainDir, id));
+    if (!ts || new Date(ts).getFullYear() !== YEAR) continue;
+    legacySessions++;
+    const k = dayKey(new Date(ts));
+    const dd = (A.days[k] ||= { prompts: 0, msgs: 0, minutes: 0, tokens: 0, sessions: 0, turnsTotal: 0, turnsWithTokens: 0 });
+    dd.sessions++;
+    dd.legacy = true;
+  }
 }
 
 // ---------- models & value ----------
@@ -254,7 +346,8 @@ const topTokenModel = topTokenModelRow && topTokenModelRow.tokens > 0
   : null;
 
 // ---------- days, streaks, time ----------
-const activeDayKeys = Object.keys(A.days).filter(k => A.days[k].prompts || A.days[k].msgs).sort();
+const transcriptDayKeys = Object.keys(A.days).filter(k => A.days[k].prompts || A.days[k].msgs).sort();
+const activeDayKeys = Object.keys(A.days).filter(k => A.days[k].prompts || A.days[k].msgs || A.days[k].legacy).sort();
 let longest = 0, run = 0, prev = null, longestEnd = null;
 for (const k of activeDayKeys) {
   const d = new Date(k + 'T12:00:00');
@@ -273,9 +366,15 @@ for (let i = 0; i < wall.length; i++) {
     wallByDay[k] = (wallByDay[k] || 0) + 1;
   }
 }
-const tokenDays = activeDayKeys.filter(k => A.days[k].tokens > 0).length || 1;
-const biggest = activeDayKeys.reduce((b, k) => (!b || A.days[k].prompts > A.days[b].prompts ? k : b), null);
+const tokenDayKeys = activeDayKeys.filter(k => (A.days[k].tokens || 0) > 0);
+const tokenFirstDay = tokenDayKeys[0] || null;
+const effectiveTokenDays = activeDayKeys.reduce((sum, k) => {
+  const d = A.days[k];
+  return sum + ((d.turnsTotal || 0) > 0 ? (d.turnsWithTokens || 0) / d.turnsTotal : 0);
+}, 0);
+const biggest = transcriptDayKeys.reduce((b, k) => (!b || A.days[k].prompts > A.days[b].prompts ? k : b), null);
 const sessionsMain = A.sessions.filter(s => s.prompts > 0);
+const sessionsWithTokens = sessionsMain.filter(s => s.tokens > 0).length;
 const longestSession = sessionsMain.reduce((b, s) => (!b || s.activeMin > b.activeMin ? s : b), null);
 const sortedLens = sessionsMain.map(s => s.activeMin).sort((a, b) => a - b);
 const medianSession = sortedLens.length ? sortedLens[Math.floor(sortedLens.length / 2)] : 0;
@@ -313,7 +412,7 @@ function phi(z) {
   const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
   return z > 0 ? 1 - p : p;
 }
-const perDay = usd / tokenDays;
+const perDay = usd > 0 ? usd / Math.max(1, effectiveTokenDays || tokenDayKeys.length || 1) : 0;
 const topRaw = perDay > 0 ? (1 - phi((Math.log(perDay) - Math.log(8.33)) / 1.0)) * 100 : 100;
 const BUCKETS = [0.01, 0.1, 0.5, 1, 2, 3, 5, 10, 15, 20, 25, 30, 40, 50];
 const topPct = BUCKETS.find(b => topRaw <= b) ?? null;
@@ -401,13 +500,22 @@ if (!name || name === true) {
 
 // ---------- assemble ----------
 const heat = {};
-for (const k of activeDayKeys) heat[k] = A.days[k].prompts || Math.max(1, Math.round((A.days[k].msgs || 0) / 4));
+for (const k of activeDayKeys) {
+  const d = A.days[k];
+  heat[k] = d.prompts || Math.max(1, d.msgs ? Math.round(d.msgs / 4) : (d.sessions || 1));
+}
 const peakHour = A.hours.indexOf(Math.max(...A.hours));
 const fmtHour = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
 const clockLabel = peakHour >= 21 || peakHour < 4 ? 'Night Owl' : peakHour < 10 ? 'Early Bird' : peakHour < 13 ? 'Morning Builder' : peakHour < 18 ? 'Afternoon Grinder' : 'Evening Shipper';
 const firstDay = activeDayKeys[0] || null;
+const transcriptFirstDay = transcriptDayKeys[0] || null;
 const yearStart = `${YEAR}-01-01`;
 const coverageGap = firstDay ? Math.round((new Date(firstDay) - new Date(yearStart)) / 864e5) : 0;
+const turnsTotal = A.turnsTotal || 0;
+const turnsWithTokens = A.turnsWithTokens || 0;
+const tokenCoverage = turnsTotal > 0 ? turnsWithTokens / turnsTotal : 0;
+const unknownMsgs = Math.max(0, A.models?.unknown?.msgs || 0);
+const modelCoverage = (totalNamedMsgs + unknownMsgs) > 0 ? totalNamedMsgs / (totalNamedMsgs + unknownMsgs) : 1;
 
 const data = {
   version: 1,
@@ -417,11 +525,23 @@ const data = {
   coverage: {
     firstDay,
     lastDay: activeDayKeys.at(-1) || null,
+    transcriptFirstDay,
     partial: coverageGap > 20,
     files: totalFiles,
+    legacySessions,
+    tokenCoverage,
+    turnsWithTokens,
+    turnsTotal,
+    tokenFirstDay,
+    effectiveTokenDays: Math.round(effectiveTokenDays * 10) / 10,
+    modelCoverage,
+    unattributedTurns: unknownMsgs,
   },
   totals: {
-    sessions: sessionsMain.length,
+    sessions: sessionsMain.length + legacySessions,
+    transcriptSessions: sessionsMain.length,
+    legacySessions,
+    sessionsWithTokens,
     prompts: A.prompts || 0,
     replies: A.assistantTurns || 0,
     activeHours: Math.round(wallMinutes / 60),
@@ -539,6 +659,12 @@ fs.writeFileSync(htmlPath, html);
 const t = data.totals;
 log('');
 log(`Done. ${t.prompts.toLocaleString()} prompts, ${t.activeHours.toLocaleString()} hours, ${t.activeDays} active days, top model ${models[0]?.name || 'n/a'}, personality ${persona.name}.`);
+if (legacySessions > 0) {
+  log(`Note: detected ${legacySessions} pre-JSONL session(s) back to ${firstDay}; detailed prompt/token logs start ${transcriptFirstDay}.`);
+}
+if (turnsTotal > 0 && tokenCoverage < 0.9) {
+  log(`Note: token telemetry was logged on ${Math.round(tokenCoverage * 100)}% of turns (${turnsWithTokens.toLocaleString()}/${turnsTotal.toLocaleString()}).`);
+}
 console.log(htmlPath);
 
 function openInBrowser(targetPath) {

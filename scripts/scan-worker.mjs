@@ -82,7 +82,27 @@ const markMinutes = (from, to) => {
 };
 
 const fileSet = new Set();
-const day = k => (A.days[k] ||= { prompts: 0, msgs: 0, minutes: 0, tokens: 0, sessions: 0 });
+const day = k => (A.days[k] ||= { prompts: 0, msgs: 0, minutes: 0, tokens: 0, sessions: 0, turnsTotal: 0, turnsWithTokens: 0 });
+
+function cleanModelChoice(raw) {
+  const mName = String(raw || '').trim().replace(/\.$/, '').trim();
+  if (!mName || mName.length < 3 || /^gemini$/i.test(mName) || /["<>]/.test(mName)) return null;
+  return mName;
+}
+
+function addModelStats(modelName, stats) {
+  const mm = (A.models[modelName] ||= { msgs: 0, msgsWithTokens: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  mm.msgs += stats.msgs || 0;
+  mm.msgsWithTokens += stats.msgsWithTokens || 0;
+  mm.input += stats.input || 0;
+  mm.output += stats.output || 0;
+  mm.cacheRead += stats.cacheRead || 0;
+  mm.cacheWrite += stats.cacheWrite || 0;
+}
+
+function zeroStats(s) {
+  s.msgs = 0; s.msgsWithTokens = 0; s.input = 0; s.output = 0; s.cacheRead = 0; s.cacheWrite = 0;
+}
 
 function isInternalPath(fp) {
   return /[\\/]\.gemini[\\/]antigravity[\\/]brain[\\/]/i.test(fp)
@@ -152,6 +172,10 @@ function processConversation({ convId, file, meta }) {
     sawUserInput: false,
     firstStepType: null,
     currentModel: null,
+    lastKnownModel: null,
+    modelResolved: false,
+    preModel: { msgs: 0, msgsWithTokens: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    firstPromptSnippet: null,
     start: 0,
     end: 0,
     activeMs: 0,
@@ -209,17 +233,30 @@ function processConversation({ convId, file, meta }) {
     if (o.type === 'USER_INPUT' && o.source === 'USER_EXPLICIT') {
       S.sawUserInput = true;
       const content = String(o.content || '');
-      const sel = content.match(/changed setting `Model Selection` from [^\n]*? to ([^\n]+?)(?:\.\s+No need|\.\s*$|\s*<\/USER_SETTINGS_CHANGE>|$)/i);
+      const sel = content.match(/changed setting `Model Selection` from ([^\n]+?) to ([^\n]+?)(?:\.\s+No need|\.\s*$|\s*<\/USER_SETTINGS_CHANGE>|$)/i);
       if (sel) {
-        const mName = sel[1].trim().replace(/\.$/, '').trim();
-        if (mName && mName.length >= 3 && !/^gemini$/i.test(mName) && !/["<>]/.test(mName)) {
-          S.currentModel = mName;
+        const fromName = cleanModelChoice(sel[1]);
+        const toName = cleanModelChoice(sel[2]);
+        if (!S.modelResolved && S.preModel.msgs > 0 && fromName && !/^none$/i.test(fromName)) {
+          addModelStats(fromName, S.preModel);
+          zeroStats(S.preModel);
+        }
+        if (toName) {
+          S.currentModel = toName;
+          S.lastKnownModel = toName;
+          S.modelResolved = true;
         }
       }
 
       if (S.isSub) return;
       const prompt = extractUserPrompt(content);
       if (!prompt) return;
+
+      if (!S.firstPromptSnippet) {
+        const firstLine = prompt.split(/\r?\n/).map(l => l.trim()).find(Boolean) || prompt;
+        const cleanLine = firstLine.replace(/\s+/g, ' ').trim();
+        if (cleanLine) S.firstPromptSnippet = cleanLine.length > 64 ? cleanLine.slice(0, 61) + '...' : cleanLine;
+      }
 
       const sl = prompt.match(/^\/([a-zA-Z0-9_-]+)/);
       if (sl) {
@@ -250,21 +287,49 @@ function processConversation({ convId, file, meta }) {
     }
 
     if (o.type === 'PLANNER_RESPONSE' && o.source === 'MODEL') {
-      if (o.model) S.currentModel = o.model;
-      const model = o.model || S.currentModel || 'unknown';
       const inTok = o.input_tokens || 0;
       const outTok = o.output_tokens || 0;
       const crTok = o.cache_read_tokens || 0;
       const cwTok = o.cache_write_tokens || 0;
-
-      const mm = (A.models[model] ||= { msgs: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
-      mm.msgs++;
-      mm.input += inTok;
-      mm.output += outTok;
-      mm.cacheRead += crTok;
-      mm.cacheWrite += cwTok;
-
       const tok = inTok + outTok + crTok + cwTok;
+      const hasTok = tok > 0;
+
+      A.turnsTotal++;
+      day(dk).turnsTotal++;
+      if (hasTok) {
+        A.turnsWithTokens++;
+        day(dk).turnsWithTokens++;
+      }
+
+      if (o.model) {
+        if (!S.modelResolved && S.preModel.msgs > 0) {
+          addModelStats(o.model, S.preModel);
+          zeroStats(S.preModel);
+        }
+        S.currentModel = o.model;
+        S.lastKnownModel = o.model;
+        S.modelResolved = true;
+      }
+
+      const turnStats = {
+        msgs: 1,
+        msgsWithTokens: hasTok ? 1 : 0,
+        input: inTok,
+        output: outTok,
+        cacheRead: crTok,
+        cacheWrite: cwTok,
+      };
+      if (S.currentModel) {
+        addModelStats(S.currentModel, turnStats);
+      } else {
+        S.preModel.msgs += 1;
+        S.preModel.msgsWithTokens += hasTok ? 1 : 0;
+        S.preModel.input += inTok;
+        S.preModel.output += outTok;
+        S.preModel.cacheRead += crTok;
+        S.preModel.cacheWrite += cwTok;
+      }
+
       S.tokens += tok;
       day(dk).tokens += tok;
       S.msgs++;
@@ -336,18 +401,20 @@ function processConversation({ convId, file, meta }) {
     }
 
     if (o.type === 'CHECKPOINT') {
-      const model = S.currentModel || 'unknown';
       const inTok = o.input_tokens || 0;
       const outTok = o.output_tokens || 0;
       const crTok = o.cache_read_tokens || 0;
       const cwTok = o.cache_write_tokens || 0;
       const tok = inTok + outTok + crTok + cwTok;
       if (tok > 0) {
-        const mm = (A.models[model] ||= { msgs: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
-        mm.input += inTok;
-        mm.output += outTok;
-        mm.cacheRead += crTok;
-        mm.cacheWrite += cwTok;
+        if (S.currentModel) {
+          addModelStats(S.currentModel, { msgs: 0, msgsWithTokens: 0, input: inTok, output: outTok, cacheRead: crTok, cacheWrite: cwTok });
+        } else {
+          S.preModel.input += inTok;
+          S.preModel.output += outTok;
+          S.preModel.cacheRead += crTok;
+          S.preModel.cacheWrite += cwTok;
+        }
         S.tokens += tok;
         day(dk).tokens += tok;
       }
@@ -399,6 +466,29 @@ function processConversation({ convId, file, meta }) {
     A.subagentFiles++;
   }
 
+  if (S.preModel.msgs > 0 || S.preModel.input > 0 || S.preModel.output > 0 || S.preModel.cacheRead > 0) {
+    addModelStats('unknown', S.preModel);
+    A.convModelMeta.push({
+      convId,
+      start: S.start,
+      end: S.end,
+      isSub: S.isSub,
+      parentId: meta?.parentId || null,
+      lastKnownModel: S.lastKnownModel,
+      unknownStats: { ...S.preModel },
+    });
+  } else if (S.lastKnownModel && S.start) {
+    A.convModelMeta.push({
+      convId,
+      start: S.start,
+      end: S.end,
+      isSub: S.isSub,
+      parentId: meta?.parentId || null,
+      lastKnownModel: S.lastKnownModel,
+      unknownStats: null,
+    });
+  }
+
   if (S.isSub || !S.start || S.prompts === 0) return;
 
   // Commit main-session wall-clock minutes and message counts
@@ -432,13 +522,14 @@ function processConversation({ convId, file, meta }) {
     msgs: S.msgs,
     steps: S.steps,
     tokens: S.tokens,
+    hasTokens: S.tokens > 0,
     cat: categorize(S.text),
     weekday: sd.getDay(),
   });
 
   if (!A.longestChat || S.steps > A.longestChat.steps) {
     A.longestChat = {
-      title: S.title || 'Untitled session',
+      title: S.title || S.firstPromptSnippet || (S.project ? `Session in ${S.project}` : 'Untitled session'),
       steps: S.steps,
       prompts: S.prompts,
       msgs: S.msgs,

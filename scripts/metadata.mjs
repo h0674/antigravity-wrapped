@@ -45,7 +45,7 @@ function unescapePbtxtString(s) {
 }
 
 async function queryDb(dbPath) {
-  const qSummaries = 'SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth, step_count, last_modified_time FROM conversation_summaries';
+  const qSummaries = 'SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth, step_count, last_modified_time, last_user_input_time FROM conversation_summaries';
   const qParents = 'SELECT conversation_id, parent_id FROM conversation_parents';
 
   // Strategy 1: built-in node:sqlite (Node 22.5+)
@@ -97,9 +97,27 @@ async function queryDb(dbPath) {
   return { summaries: [], parents: [] };
 }
 
+function extractChapterTitle(buf) {
+  for (let i = 0; i + 10 < buf.length; i++) {
+    const tag = buf[i];
+    if ((tag & 7) !== 2) continue;
+    const len = buf[i + 1];
+    if (len < 8 || len > 120 || i + 2 + len > buf.length) continue;
+    const slice = buf.subarray(i + 2, i + 2 + len);
+    const s = slice.toString('utf8');
+    if (/[\x00-\x1f\x7f\ufffd]/.test(s)) continue;
+    const trimmed = s.trim();
+    if (trimmed.length >= 8 && /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
 /**
- * Loads per-conversation metadata (title, workspace project, parent/subagent status)
- * from conversation_summaries.db and annotations/*.pbtxt. Never modifies any Antigravity files.
+ * Loads per-conversation metadata (title, workspace project, parent/subagent status, timestamps)
+ * from conversation_summaries.db, annotations/*.pbtxt, and chapter_titles/*.pb.
+ * Never modifies any Antigravity files.
  */
 export async function loadMetadata(agDir) {
   const metaById = {};
@@ -110,6 +128,10 @@ export async function loadMetadata(agDir) {
     isSubagent: false,
     parentId: null,
     planExecute: false,
+    stepCount: 0,
+    lastModifiedMs: 0,
+    lastUserInputMs: 0,
+    lastViewMs: 0,
   });
 
   const dbPath = path.join(agDir, 'conversation_summaries.db');
@@ -118,6 +140,15 @@ export async function loadMetadata(agDir) {
     for (const r of summaries) {
       const m = ensure(r.conversation_id);
       if (r.title) m.title = String(r.title).trim();
+      if (r.step_count) m.stepCount = Number(r.step_count) || 0;
+      if (r.last_modified_time) {
+        const ms = Date.parse(r.last_modified_time);
+        if (ms) m.lastModifiedMs = ms;
+      }
+      if (r.last_user_input_time) {
+        const ms = Date.parse(r.last_user_input_time);
+        if (ms) m.lastUserInputMs = ms;
+      }
       if (r.parent_conversation_id) {
         m.parentId = r.parent_conversation_id;
         m.isSubagent = true;
@@ -154,9 +185,27 @@ export async function loadMetadata(agDir) {
       let txt;
       try { txt = fs.readFileSync(path.join(annDir, f), 'utf8'); } catch { continue; }
       const m = ensure(id);
-      const tm = txt.match(/title:"((?:\\.|[^"\\])*)"/);
+      const tm = txt.match(/title:\s*"((?:\\.|[^"\\])*)"/);
       if (tm && !m.title) m.title = unescapePbtxtString(tm[1]).trim();
+      const vm = txt.match(/last_user_view_time:\s*\{\s*seconds:\s*(\d+)/);
+      if (vm) m.lastViewMs = Number(vm[1]) * 1000;
       if (/plan_execute\s*:\s*true/.test(txt)) m.planExecute = true;
+    }
+  }
+
+  const chapDir = path.join(agDir, 'chapter_titles');
+  if (fs.existsSync(chapDir)) {
+    let files;
+    try { files = fs.readdirSync(chapDir); } catch { files = []; }
+    for (const f of files) {
+      if (!f.endsWith('.pb')) continue;
+      const id = f.slice(0, -3);
+      if (metaById[id]?.title) continue;
+      try {
+        const buf = fs.readFileSync(path.join(chapDir, f));
+        const title = extractChapterTitle(buf);
+        if (title) ensure(id).title = title;
+      } catch {}
     }
   }
 
