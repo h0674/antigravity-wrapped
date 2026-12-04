@@ -29,7 +29,7 @@ git clone https://github.com/h0674/antigravity-wrapped ~/.gemini/config/skills/a
 **Windows (PowerShell):**
 
 ```powershell
-git clone https://github.com/h0674/antigravity-wrapped "$env:USERPROFILE\.gemini\config\skills\antigravity-wrapped"
+npx -y github:h0674/antigravity-wrapped
 ```
 
 Then ask Antigravity in any chat:
