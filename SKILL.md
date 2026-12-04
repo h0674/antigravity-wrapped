@@ -1,7 +1,13 @@
 ---
 name: antigravity-wrapped
-description: Use when someone says "antigravity wrapped", "/antigravity-wrapped", "my Antigravity Wrapped", "my year with Antigravity", or asks for a Spotify Wrapped style recap of how they used Google Antigravity. Reads local Antigravity history on this computer (transcripts, models, skills, tools, projects, hours, agentic flow), then builds a Wrapped-style story page with music, a guess-the-number quiz, an Antigravity personality, and a shareable 1080x1920 summary card. Nothing is uploaded.
-argument-hint: [--year 2026] [--name Alex] [--data <path>] [--out <dir>] [--no-open] [--help]
+description: >-
+  Use when someone says "antigravity wrapped", "/antigravity-wrapped",
+  "my Antigravity Wrapped", "my year with Antigravity", or asks for a
+  Spotify Wrapped style recap of how they used Google Antigravity. Reads
+  local Antigravity history on this computer (transcripts, models, skills,
+  tools, projects, hours, agentic flow), then builds a Wrapped-style story
+  page with music, a guess-the-number quiz, an Antigravity personality, and
+  a shareable 1080x1920 summary card. Nothing is uploaded.
 ---
 
 # Antigravity Wrapped
