@@ -1,0 +1,5 @@
+.DS_Store
+node_modules/
+output/
+antigravity-wrapped-*.html
+antigravity-wrapped-*.json

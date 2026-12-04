@@ -1,0 +1,28 @@
+{
+  "name": "antigravity-wrapped",
+  "version": "1.0.0",
+  "description": "Your year with Google Antigravity, told like Spotify Wrapped. 100% local, zero dependencies.",
+  "type": "module",
+  "bin": {
+    "antigravity-wrapped": "./scripts/wrapped.mjs"
+  },
+  "scripts": {
+    "start": "node ./scripts/wrapped.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/h0674/antigravity-wrapped.git"
+  },
+  "keywords": [
+    "antigravity",
+    "gemini",
+    "wrapped",
+    "spotify-wrapped",
+    "ai",
+    "cli"
+  ],
+  "license": "MIT"
+}
