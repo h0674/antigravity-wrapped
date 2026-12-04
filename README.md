@@ -13,7 +13,7 @@ You just need [Node.js](https://nodejs.org) **18 or newer** (`node --version`). 
 ### Option 1: Run directly with `npx`
 
 ```bash
-npx github:h0674/antigravity-wrapped
+npx -y github:h0674/antigravity-wrapped
 ```
 
 It scans your own `~/.gemini/antigravity` history on your machine, generates `~/antigravity-wrapped/antigravity-wrapped-<year>.html`, and opens it in your browser.
