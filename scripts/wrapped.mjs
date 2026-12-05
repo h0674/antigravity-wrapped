@@ -125,6 +125,14 @@ function mergeAgg(acc, p) {
     else if (k === 'firstPrompt') { if (v && (!acc[k] || v.ts < acc[k].ts)) acc[k] = v; }
     else if (k === 'longestPrompt') { if (v && (!acc[k] || v.words > acc[k].words)) acc[k] = v; }
     else if (k === 'longestChat') { if (v && (!acc[k] || v.steps > acc[k].steps)) acc[k] = v; }
+    else if (k === 'receiptSamples') {
+      acc[k] ||= {};
+      for (const [cat, s] of Object.entries(v || {})) {
+        if (!s) continue;
+        const cur = acc[k][cat];
+        if (!cur || (cur.text.length < 18 && s.text.length >= 18) || (s.ts < cur.ts && s.text.length >= 18)) acc[k][cat] = s;
+      }
+    }
     else if (v && typeof v === 'object') {
       acc[k] ||= {};
       for (const [kk, vv] of Object.entries(v)) {
@@ -304,42 +312,88 @@ function prettyModel(raw) {
   return { family: /flash/i.test(low) ? 'gemini-flash' : 'gemini-pro', name: s };
 }
 
-// Estimated API list prices per 1M tokens: [input, output, cacheRead]. Cache write billed at 1.25x input.
-function price(family) {
+// Market API list prices per 1M tokens: [input, output, cacheRead]. Cache write billed at 1.25x input.
+function price(family, name = '') {
   switch (family) {
-    case 'gemini-pro':   return [2.5, 15, 0.25];
-    case 'gemini-flash': return [0.3, 2.5, 0.03];
-    case 'claude-opus':  return [5, 25, 0.5];
-    case 'claude-sonnet':return [3, 15, 0.3];
-    case 'claude-haiku': return [1, 5, 0.1];
-    case 'gpt-oss':      return [0.15, 0.6, 0.02];
-    default:             return [1.5, 10, 0.15];
+    case 'gemini-pro':
+      if (/2\.5\s+pro/i.test(name)) return [1.25, 10, 0.125];
+      if (/3(?:\.\d+)?\s+pro/i.test(name)) return [2.0, 12, 0.2];
+      return [2.5, 15, 0.25];
+    case 'gemini-flash':
+      if (/2\.0\s+flash|lite/i.test(name)) return [0.1, 0.4, 0.025];
+      return [0.3, 2.5, 0.03];
+    case 'claude-opus':
+      if (/opus\s+4(?:\.0|\.1)?(?:\s|$)/i.test(name)) return [15, 75, 1.5];
+      return [5, 25, 0.5];
+    case 'claude-sonnet':
+      return [3, 15, 0.3];
+    case 'claude-haiku':
+      if (/haiku\s+3/i.test(name)) return [0.8, 4, 0.08];
+      return [1, 5, 0.1];
+    case 'gpt-oss':
+      if (/gpt-oss/i.test(name)) return [0.15, 0.6, 0.02];
+      return [2, 8, 0.5];
+    default:
+      return [1.5, 10, 0.15];
   }
 }
 
 const modelRows = {};
-let usd = 0, tokIn = 0, tokOut = 0, tokCR = 0, tokCW = 0;
+let usd = 0, cacheSavedUsd = 0, tokIn = 0, tokOut = 0, tokCR = 0, tokCW = 0;
 for (const [id, m] of Object.entries(A.models)) {
   const pm = prettyModel(id);
-  const [pi, po, pr] = price(pm.family);
-  const cost = (m.input * pi + m.output * po + m.cacheRead * pr + m.cacheWrite * pi * 1.25) / 1e6;
+  const [pi, po, pr] = price(pm.family, pm.name);
+  const costInput = (m.input * pi + m.cacheWrite * pi * 1.25) / 1e6;
+  const costOutput = (m.output * po) / 1e6;
+  const costCache = (m.cacheRead * pr) / 1e6;
+  const cost = costInput + costOutput + costCache;
+  const saved = (m.cacheRead * Math.max(0, pi - pr)) / 1e6;
   usd += cost;
+  cacheSavedUsd += saved;
   tokIn += m.input;
   tokOut += m.output;
   tokCR += m.cacheRead;
   tokCW += m.cacheWrite;
   if (pm.family === 'unknown') continue; // included in totals & USD value, omitted from named model ranking
-  const r = (modelRows[pm.name] ||= { name: pm.name, family: pm.family, msgs: 0, tokens: 0, output: 0, usd: 0 });
+  const r = (modelRows[pm.name] ||= {
+    name: pm.name, family: pm.family, msgs: 0, tokens: 0, input: 0, output: 0, cacheRead: 0,
+    usd: 0, costInput: 0, costOutput: 0, costCache: 0, cacheSavedUsd: 0,
+    rates: { input: pi, output: po, cacheRead: pr },
+  });
   r.msgs += m.msgs;
   r.tokens += m.input + m.output + m.cacheRead + m.cacheWrite;
+  r.input += m.input;
   r.output += m.output;
+  r.cacheRead += m.cacheRead;
   r.usd += cost;
+  r.costInput += costInput;
+  r.costOutput += costOutput;
+  r.costCache += costCache;
+  r.cacheSavedUsd += saved;
 }
 const totalNamedMsgs = Object.values(modelRows).reduce((a, r) => a + r.msgs, 0) || 1;
 const totalAllTokens = tokIn + tokOut + tokCR + tokCW;
 const models = Object.values(modelRows)
   .sort((a, b) => b.msgs - a.msgs)
-  .map(r => ({ ...r, share: r.msgs / totalNamedMsgs, usd: Math.round(r.usd) }));
+  .map(r => ({ name: r.name, family: r.family, msgs: r.msgs, tokens: r.tokens, output: r.output, share: r.msgs / totalNamedMsgs, usd: Math.round(r.usd) }));
+const apiCosts = Object.values(modelRows)
+  .filter(r => r.tokens > 0)
+  .sort((a, b) => b.usd - a.usd)
+  .slice(0, 6)
+  .map(r => ({
+    name: r.name,
+    family: r.family,
+    tokens: r.tokens,
+    input: r.input,
+    output: r.output,
+    cacheRead: r.cacheRead,
+    rates: r.rates,
+    usd: Math.round(r.usd * 100) / 100,
+    costInput: Math.round(r.costInput * 100) / 100,
+    costOutput: Math.round(r.costOutput * 100) / 100,
+    costCache: Math.round(r.costCache * 100) / 100,
+    cacheSavedUsd: Math.round(r.cacheSavedUsd),
+  }));
 const topTokenModelRow = Object.values(modelRows).sort((a, b) => b.tokens - a.tokens)[0] || null;
 const topTokenModel = topTokenModelRow && topTokenModelRow.tokens > 0
   ? { name: topTokenModelRow.name, tokens: topTokenModelRow.tokens, share: topTokenModelRow.tokens / Math.max(1, totalAllTokens) }
@@ -517,6 +571,25 @@ const tokenCoverage = turnsTotal > 0 ? turnsWithTokens / turnsTotal : 0;
 const unknownMsgs = Math.max(0, A.models?.unknown?.msgs || 0);
 const modelCoverage = (totalNamedMsgs + unknownMsgs) > 0 ? totalNamedMsgs / (totalNamedMsgs + unknownMsgs) : 1;
 
+const topSwearEntry = Object.entries(A.swearWords || {}).sort((a, b) => b[1] - a[1])[0] || null;
+const topSwear = topSwearEntry ? { word: topSwearEntry[0], count: topSwearEntry[1] } : null;
+const niceCount = (A.please || 0) + (A.thanks || 0) + (A.sorry || 0) + (A.wow || 0);
+const spicyCount = (A.swears || 0) + (A.pushback || 0) + (A.allCaps || 0);
+const politenessPct = niceCount + spicyCount > 0 ? Math.round((niceCount / (niceCount + spicyCount)) * 100) : 50;
+const [vibeLabel, vibeLine] = (niceCount + spicyCount) === 0
+  ? ['Strictly Business', 'Zero small talk. Pure commands.']
+  : politenessPct >= 75
+    ? ['Certified Polite', 'When AI takes over, you are on the VIP list.']
+    : politenessPct >= 45
+      ? ['Balanced Boss', 'Kind when it works. Real when it breaks.']
+      : politenessPct >= 20
+        ? ['Tough Critic', 'You keep the agent on its toes.']
+        : ['Pure Chaos', 'No manners. Just vibes and deadlines.'];
+const receiptSamples = {};
+for (const [cat, s] of Object.entries(A.receiptSamples || {})) {
+  if (s && s.text) receiptSamples[cat] = { text: s.text, date: s.ts ? dayKey(new Date(s.ts)) : null };
+}
+
 const data = {
   version: 1,
   year: YEAR,
@@ -575,11 +648,13 @@ const data = {
   },
   value: {
     usd: Math.round(usd),
+    cacheSavedUsd: Math.round(cacheSavedUsd),
     perActiveDay: Math.round(perDay * 100) / 100,
     topPct,
     benchmark: 'Estimated against typical AI coding agent daily API spend (~$13/day average, <$30/day for 90% of users)',
   },
   models: models.slice(0, 6),
+  apiCosts,
   topTokenModel,
   projects: projects.slice(0, 5).map(p => ({
     name: p.name,
@@ -623,6 +698,11 @@ const data = {
     allCaps: A.allCaps || 0,
     questions: A.questions || 0,
     wow: A.wow || 0,
+    topSwear,
+    politenessPct,
+    vibeLabel,
+    vibeLine,
+    samples: receiptSamples,
   },
   firstPrompt: A.firstPrompt ? {
     date: dayKey(new Date(A.firstPrompt.ts)),

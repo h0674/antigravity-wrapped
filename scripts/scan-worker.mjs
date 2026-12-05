@@ -271,7 +271,7 @@ function processConversation({ convId, file, meta }) {
       A.hours[d.getHours()]++;
       A.weekdays[d.getDay()]++;
 
-      const words = scorePrompt(A, prompt);
+      const words = scorePrompt(A, prompt, ts);
       if (S.textPrompts < 3) {
         S.text += ' ' + prompt.slice(0, 1500);
         S.textPrompts++;

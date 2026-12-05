@@ -67,6 +67,7 @@ export function newAgg() {
     prompts: 0, promptWords: 0, slashPrompts: 0,
     turnsTotal: 0, turnsWithTokens: 0,
     please: 0, thanks: 0, sorry: 0, swears: 0, pushback: 0, allCaps: 0, questions: 0, wow: 0,
+    swearWords: {}, receiptSamples: {},
     interrupts: 0, toolErrors: 0,
     absolutelyRight: 0, greatQuestion: 0, replyWords: 0, thinkingWords: 0, assistantTurns: 0,
     gitCommits: 0, gitPushes: 0, webSearches: 0, webFetches: 0,
@@ -80,16 +81,29 @@ export function newAgg() {
  * Scores one human prompt into the aggregate: word count, receipts, questions, and ALL CAPS.
  * Returns the prompt's word count.
  */
-export function scorePrompt(A, prompt) {
+export function scorePrompt(A, prompt, ts = 0) {
   const words = wordCount(prompt);
   A.promptWords += words;
   const low = prompt.toLowerCase();
-  if (/\b(please|pls|plz)\b/.test(low)) A.please++;
-  if (/\b(thank you|thanks|thx|ty|appreciate it)\b/.test(low)) A.thanks++;
-  if (/\b(sorry|my bad|apologies)\b/.test(low)) A.sorry++;
-  if (/\b(wtf|wth|ffs|fuck\w*|shit\w*|damn\w*|goddamn|ugh+|bruh)\b/.test(low)) A.swears++;
-  if (/\b(that'?s wrong|still (not|broken|doesn'?t|isn'?t)|not what i (asked|wanted)|doesn'?t work|try again|you broke|nope)\b/.test(low)) A.pushback++;
-  if (/\b(wow|amazing|incredible|perfect|beautiful|love it|nailed it|awesome|insane)\b/.test(low)) A.wow++;
+  const sample = prompt.replace(/\s+/g, ' ').trim().slice(0, 110);
+  const saveSample = cat => {
+    if (!sample) return;
+    const prev = A.receiptSamples[cat];
+    if (!prev || (prev.text.length < 18 && sample.length >= 18) || (ts && (!prev.ts || ts < prev.ts) && prev.text.length >= 18)) {
+      A.receiptSamples[cat] = { text: sample, ts: ts || Date.now() };
+    }
+  };
+  if (/\b(please|pls|plz)\b/.test(low)) { A.please++; saveSample('please'); }
+  if (/\b(thank you|thanks|thx|ty|appreciate it)\b/.test(low)) { A.thanks++; saveSample('thanks'); }
+  if (/\b(sorry|my bad|apologies)\b/.test(low)) { A.sorry++; saveSample('sorry'); }
+  const swMatches = low.match(/\b(wtf|wth|ffs|fuck\w*|shit\w*|bullshit|bs|damn\w*|goddamn|crap|hell|asshole|dumbass|stupid|ugh+|bruh)\b/gi);
+  if (swMatches) {
+    A.swears += swMatches.length;
+    for (const w of swMatches) inc(A.swearWords, w.toLowerCase());
+    saveSample('swears');
+  }
+  if (/\b(that'?s wrong|still (not|broken|doesn'?t|isn'?t)|not what i (asked|wanted)|doesn'?t work|try again|you broke|nope)\b/.test(low)) { A.pushback++; saveSample('pushback'); }
+  if (/\b(wow|amazing|incredible|perfect|beautiful|love it|nailed it|awesome|insane)\b/.test(low)) { A.wow++; saveSample('wow'); }
   if (prompt.includes('?')) A.questions++;
   const letters = prompt.replace(/[^A-Za-z]/g, '');
   if (letters.length >= 12 && letters.replace(/[^A-Z]/g, '').length / letters.length > 0.75) A.allCaps++;

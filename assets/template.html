@@ -107,6 +107,24 @@ body{display:grid;place-items:center;transition:background .8s ease}
 .tile b{font-weight:800;font-size:10cqw;line-height:.9;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
 .tile span{font-weight:600;font-size:3.4cqw;line-height:1.2}
 .tile em{font:500 2.5cqw/1.3 var(--mono);font-style:normal;opacity:.7;margin-top:auto}
+/* interactive vibe & invoice */
+.vibe-tile{border:0;text-align:left;font-family:inherit;cursor:pointer;position:relative;z-index:35;min-height:20cqw;padding:3.2cqw 3.6cqw;transition:transform .16s ease, box-shadow .16s ease}
+.vibe-tile:hover{transform:translateY(-.5cqw)}
+.vibe-tile:active{transform:scale(.97)}
+.vibe-tile.on{box-shadow:0 0 0 .8cqw #161412, 0 1.4cqw 0 rgba(22,20,18,.28)}
+.vibe-tile b{font-size:8.5cqw}
+.quote-box{border-radius:4cqw;padding:3.6cqw 4.2cqw;background:#161412;color:#F3EEE3;min-height:18cqw;display:flex;flex-direction:column;justify-content:center;gap:1.2cqw}
+.quote-box .qhead{font:700 2.4cqw/1 var(--mono);text-transform:uppercase;letter-spacing:.08em;color:#C8F43A}
+.quote-box .qtxt{font-weight:600;font-size:3.9cqw;line-height:1.28;word-break:break-word}
+.inv-list{display:flex;flex-direction:column;gap:2.4cqw}
+.inv-row{display:flex;flex-direction:column;gap:.8cqw}
+.inv-top{display:flex;justify-content:space-between;align-items:baseline;gap:2cqw}
+.inv-top b{font-weight:800;font-size:4.4cqw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inv-top span{font:700 4.2cqw/1 var(--mono);flex:none}
+.inv-meta{font:500 2.5cqw/1.2 var(--mono);opacity:.7}
+.inv-track{height:1.8cqw;border-radius:99cqw;background:rgba(22,20,18,.1);overflow:hidden}
+.inv-fill{display:block;height:100%;border-radius:99cqw;width:0;transition:width 1.2s cubic-bezier(.2,.9,.2,1)}
+.inv-total{border-radius:4cqw;padding:3.6cqw 4.4cqw;background:#161412;color:#F3EEE3;display:flex;justify-content:space-between;align-items:center;gap:3cqw}
 /* personality */
 .code{display:flex;gap:2.4cqw}
 .code div{flex:1;border-radius:3.6cqw;padding:3cqw 2cqw;text-align:center;background:rgba(255,255,255,.18);backdrop-filter:blur(6px)}
@@ -184,13 +202,20 @@ const DEMO = {
     subagents: 29, artifacts: 37, planModeExits: 64, browserActions: 343, commits: 167, pushes: 128,
     webSearches: 198, webFetches: 18, toolCalls: 14800, toolErrors: 103, projects: 9, medianSessionMin: 28,
   },
-  value: { usd: 2140, perActiveDay: 27.44, topPct: 10 },
+  value: { usd: 2140, cacheSavedUsd: 2450, perActiveDay: 27.44, topPct: 10 },
   models: [
     { name: "Gemini 3.8 Flash", msgs: 1736, tokens: 420000000, share: 0.41 },
     { name: "Gemini 4 Hydrogen", msgs: 1310, tokens: 610000000, share: 0.31 },
     { name: "Gemini 4 Neon", msgs: 890, tokens: 480000000, share: 0.21 },
     { name: "Gemini 4 Carbon", msgs: 210, tokens: 120000000, share: 0.05 },
     { name: "Orchestrator Neon", msgs: 84, tokens: 58421215, share: 0.02 },
+  ],
+  apiCosts: [
+    { name: "Gemini 4 Hydrogen", tokens: 610000000, rates: { input: 2.5, output: 15, cacheRead: 0.25 }, usd: 920, cacheSavedUsd: 1120 },
+    { name: "Gemini 4 Neon", tokens: 480000000, rates: { input: 2.5, output: 15, cacheRead: 0.25 }, usd: 740, cacheSavedUsd: 890 },
+    { name: "Gemini 3.8 Flash", tokens: 420000000, rates: { input: 0.3, output: 2.5, cacheRead: 0.03 }, usd: 210, cacheSavedUsd: 95 },
+    { name: "Gemini 4 Carbon", tokens: 120000000, rates: { input: 2.5, output: 15, cacheRead: 0.25 }, usd: 185, cacheSavedUsd: 240 },
+    { name: "Orchestrator Neon", tokens: 58421215, rates: { input: 2.5, output: 15, cacheRead: 0.25 }, usd: 85, cacheSavedUsd: 105 },
   ],
   topTokenModel: { name: "Gemini 4 Hydrogen", tokens: 610000000, share: 0.36 },
   projects: [
@@ -239,7 +264,18 @@ const DEMO = {
   biggestDay: { date: "2026-11-22", prompts: 62, hours: 8.4, agentHours: 14.1, sessions: 7 },
   longestSession: { project: "saas-dashboard", minutes: 245, date: "2026-11-22", prompts: 44 },
   longestChat: { title: "Realtime Analytics Dashboard", steps: 4530, prompts: 44, msgs: 890, date: "2026-11-22" },
-  receipts: { absolutelyRight: 0, greatQuestion: 0, please: 18, thanks: 24, sorry: 3, swears: 4, pushback: 19, interrupts: 14, allCaps: 3, questions: 142, wow: 16 },
+  receipts: {
+    absolutelyRight: 0, greatQuestion: 0, please: 18, thanks: 24, sorry: 3, swears: 4, pushback: 19, interrupts: 14, allCaps: 3, questions: 142, wow: 16,
+    topSwear: { word: "wtf", count: 2 }, politenessPct: 69, vibeLabel: "Balanced Boss", vibeLine: "Kind when it works. Real when it breaks.",
+    samples: {
+      swears: { text: "wtf why did the auth middleware break again after that refactor", date: "2026-10-14" },
+      please: { text: "please keep the existing database schema intact while adding indexes", date: "2026-09-21" },
+      thanks: { text: "thanks, that fixed the race condition cleanly!", date: "2026-11-02" },
+      sorry: { text: "sorry, my bad — I gave you the wrong env var name earlier", date: "2026-10-03" },
+      pushback: { text: "that's wrong, the chart still overflows on mobile viewports", date: "2026-11-11" },
+      wow: { text: "perfect, the animations and sound transitions nailed it", date: "2026-11-28" },
+    },
+  },
   firstPrompt: { date: "2026-09-17", text: "Help me set up a Next.js dashboard with auth and live charts", project: "saas-dashboard" },
   personality: {
     key: "architect", name: "The Architect", tagline: "You came to build, and you built a lot.",
@@ -289,6 +325,7 @@ const dateLong = k => { const d = dt(k); return `${MONTHS[d.getMonth()]} ${d.get
 const pct = x => { const p = x * 100; return p >= 10 ? Math.round(p) + '%' : p >= 1 ? p.toFixed(1).replace(/\.0$/, '') + '%' : '<1%'; };
 const bigSize = (str, max = 46) => Math.min(max, 150 / Math.max(1, String(str).length));
 const plural = (n, w, ws) => `${fmt(n)} ${n === 1 ? w : (ws || w + 's')}`;
+const fmtUsd = v => (v >= 10 ? '$' + fmt(v) : v >= 0.01 ? '$' + Number(v).toFixed(2) : '<$0.01');
 const T = D.totals || {};
 const YEAR = D.year;
 
@@ -784,22 +821,71 @@ if (D.biggestDay) {
   });
 }
 
+// 17b. How you talked (interactive reminisce)
+{
+  const r = D.receipts || {};
+  const samples = r.samples || {};
+  const vibeCards = [
+    { k: 'swears',   v: r.swears || 0,   l: 'swears & vents',     bg: '#FF3D71', fg: '#FFF8EE', empty: 'Squeaky clean all year. Not a single swear.', note: r.topSwear ? `Top word: "${r.topSwear.word}" (${r.topSwear.count}x)` : 'Squeaky clean.' },
+    { k: 'please',   v: r.please || 0,   l: 'times you said please', bg: '#C8F43A', fg: '#161412', empty: 'Zero "please". Straight to the point.', note: r.please ? 'Manners noticed.' : 'Bold & direct.' },
+    { k: 'thanks',   v: r.thanks || 0,   l: 'thank yous sent',     bg: '#55C6F5', fg: '#161412', empty: 'Zero thank yous. Strictly business.', note: r.thanks ? 'On the safe list.' : 'All business.' },
+    { k: 'sorry',    v: r.sorry || 0,    l: 'times you said sorry', bg: '#FFC53D', fg: '#161412', empty: 'Never apologized once.', note: r.sorry ? 'Apologizing to AI.' : 'Never backed down.' },
+    { k: 'pushback', v: r.pushback || 0, l: 'pushbacks given',     bg: '#6C4BFF', fg: '#FFF8EE', empty: 'Never had to push back.', note: 'Keeping it honest.' },
+    { k: 'wow',      v: r.wow || 0,      l: '"wow" / "perfect" moments', bg: '#161412', fg: '#F3EEE3', empty: 'Tough crowd — no "wow" moments logged.', note: 'Good build energy.' },
+  ];
+  const firstHit = vibeCards.find(c => c.v > 0 && samples[c.k]);
+  add({
+    id: 'vibe', theme: 'cream', dur: 11000, energy: 3, html: () => `
+    ${shapes([{ k: 'circle', x: 74, y: -6, w: 38, c: '#E2653A', o: .2 }])}
+    <div class="content">
+      <div class="kicker a" style="--d:.1s">How you talked</div>
+      <div class="h2 a mt1" style="--d:.2s">${esc(r.vibeLabel || 'Your Vibe')}</div>
+      <div class="small a mt1" style="--d:.35s;opacity:.85">${esc(r.vibeLine || 'Tap any card to reminisce.')}</div>
+      <div class="tiles mt2">${vibeCards.map((c, i) => `<button type="button" class="tile vibe-tile pop${firstHit && firstHit.k === c.k ? ' on' : ''}" data-cat="${c.k}" style="--d:${.45 + i * .12}s;background:${c.bg};color:${c.fg}"><b data-count="${c.v}">0</b><span>${esc(c.l)}</span><em>${esc(c.note)}</em></button>`).join('')}</div>
+      <div class="spacer"></div>
+      <div class="quote-box a mt2" style="--d:1.2s" id="vibeQuote">
+        <div class="qhead" id="vibeQHead">${firstHit ? esc(firstHit.l + (samples[firstHit.k]?.date ? ' · ' + dateLong(samples[firstHit.k].date) : '')) : 'TAP ANY CARD TO REMINISCE'}</div>
+        <div class="qtxt" id="vibeQText">${firstHit ? `"${esc(samples[firstHit.k].text)}"` : 'See the real prompts behind your stats.'}</div>
+      </div>
+    </div>`,
+    enter(el) {
+      const qh = el.querySelector('#vibeQHead'), qt = el.querySelector('#vibeQText');
+      const btns = [...el.querySelectorAll('.vibe-tile')];
+      btns.forEach(b => {
+        b.onclick = e => {
+          e.stopPropagation();
+          btns.forEach(x => x.classList.toggle('on', x === b));
+          const k = b.dataset.cat;
+          const card = vibeCards.find(c => c.k === k);
+          const s = samples[k];
+          if (s && s.text) {
+            qh.textContent = `${card.l}${s.date ? ' · ' + dateLong(s.date) : ''}`;
+            qt.textContent = `"${s.text}"`;
+          } else {
+            qh.textContent = card ? card.l : 'Note';
+            qt.textContent = card ? card.empty : '';
+          }
+          Music.tap();
+          Player.bumpTimer(7000);
+        };
+      });
+    }
+  });
+}
+
 // 18. The receipts
 {
   const r = D.receipts || {};
   const candidates = [
     { v: T.commits, l: 'git commits shipped together', q: 'Out the door.' },
     { v: T.linesWritten, l: 'lines of code & text written', q: 'Line by line.' },
-    { v: r.please, l: 'times you said please', q: 'Manners noticed.' },
-    { v: r.thanks, l: 'times you said thank you', q: 'Staying on the safe list.' },
-    { v: r.questions, l: 'questions you asked', q: 'Curiosity wins.' },
-    { v: r.pushback, l: 'times you pushed back on an answer', q: 'Keeping the agent honest.' },
-    { v: r.wow, l: 'times you dropped a "wow" or "perfect"', q: 'Those were good runs.' },
-    { v: r.swears, l: 'times you vented at the terminal', q: 'It happens to the best of us.' },
-    { v: r.allCaps, l: 'prompts typed in ALL CAPS', q: 'WE HEARD YOU.' },
-    { v: T.toolErrors, l: 'tool errors survived together', q: 'Nothing stops the build.' },
     { v: T.pushes, l: 'git pushes launched', q: 'Into production.' },
+    { v: r.interrupts, l: 'times you hit stop mid-turn', q: 'You know what you want.' },
+    { v: r.questions, l: 'questions you asked', q: 'Curiosity wins.' },
+    { v: T.toolErrors, l: 'tool errors survived together', q: 'Nothing stops the build.' },
     { v: T.webSearches, l: 'web searches run for you', q: 'Always checking the docs.' },
+    { v: T.filesTouched, l: 'unique files edited', q: 'Across the codebase.' },
+    { v: r.allCaps, l: 'prompts typed in ALL CAPS', q: 'WE HEARD YOU.' },
   ];
   const nonZero = candidates.filter(x => (x.v || 0) > 0);
   const tiles = (nonZero.length >= 4 ? nonZero : candidates).slice(0, 6);
@@ -865,6 +951,31 @@ if ((D.value?.usd || 0) > 0) {
       <div class="foot a" style="--d:1.8s">${D.coverage?.tokenCoverage < 0.9
         ? `Covers ${pct(D.coverage.tokenCoverage)} of turns with logged token telemetry${D.coverage.tokenFirstDay ? ' (since ' + dateLong(D.coverage.tokenFirstDay) + ')' : ''}. Older turns without token counts aren't included.`
         : `Estimate: your token counts times reference API list rates per model family. If you're on a plan or quota, this is not what you paid.`}</div>
+    </div>`
+  });
+}
+
+// 19b. Itemized market API billing breakdown
+if ((D.apiCosts || []).length > 0 && (D.value?.usd || 0) > 0) {
+  const ac = D.apiCosts.slice(0, 5);
+  const maxUsd = Math.max(0.01, ac[0]?.usd || 1);
+  add({
+    id: 'api-bill', theme: 'cream', dur: 10000, energy: 4, html: () => `
+    ${shapes([{ k: 'stripes', x: 68, y: -4, w: 34, c: '#E2653A', o: .25 }])}
+    <div class="content">
+      <div class="kicker a" style="--d:.1s">Market API billing</div>
+      <div class="h2 a mt1" style="--d:.2s">What each model costs on pay-as-you-go API.</div>
+      <div class="inv-list mt2">${ac.map((m, i) => `<div class="inv-row a" style="--d:${.5 + i * .13}s">
+        <div class="inv-top"><b>${esc(m.name)}</b><span>${fmtUsd(m.usd)}</span></div>
+        <div class="inv-meta">${short(m.tokens)} tok &#183; $${m.rates.input}/$${m.rates.output} per 1M</div>
+        <div class="inv-track"><span class="inv-fill" data-w="${Math.max(3, (m.usd / maxUsd) * 100)}" style="background:${i ? '#161412' : '#E2653A'}"></span></div>
+      </div>`).join('')}</div>
+      <div class="spacer"></div>
+      <div class="inv-total a mt2" style="--d:1.3s">
+        <div><div class="small" style="opacity:.7">PAY-AS-YOU-GO TOTAL</div><div class="h2" style="color:#FFC53D">$${fmt(D.value.usd)}</div></div>
+        ${D.value.cacheSavedUsd ? `<div style="text-align:right"><div class="small" style="opacity:.7">CACHE SAVED YOU</div><div class="h3" style="color:#A3F0C4">~$${fmt(D.value.cacheSavedUsd)}</div></div>` : ''}
+      </div>
+      <div class="foot a" style="--d:1.6s">Itemized from each model's input, output &amp; cached-read tokens at market API rates per 1M tokens — vs. a flat subscription plan.</div>
     </div>`
   });
 }
@@ -1175,6 +1286,7 @@ const Player = (() => {
   return {
     go: i => { if (!started) begin(); show(i); },
     resumeAfter: ms => { waitUntil = performance.now() + ms; },
+    bumpTimer: ms => { const s = S[idx]; if (s && s.dur) { elapsed = Math.max(0, Math.min(elapsed, s.dur - ms)); t0 = performance.now() - elapsed; } },
     get idx() { return idx; },
     count: S.length,
   };
