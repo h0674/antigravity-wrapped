@@ -16,7 +16,7 @@ You just need [Node.js](https://nodejs.org) **18 or newer** (`node --version`). 
 npx -y github:h0674/antigravity-wrapped
 ```
 
-It scans your own `~/.gemini/antigravity` history on your machine, generates `~/antigravity-wrapped/antigravity-wrapped-<year>.html`, and opens it in your browser.
+It automatically scans your local Antigravity App, CLI (`agy`), and IDE history (`~/.gemini/antigravity*`), generates `~/antigravity-wrapped/antigravity-wrapped-<year>.html`, and opens it in your browser.
 
 ### Option 2: Install as an Antigravity Skill
 

@@ -22,7 +22,7 @@ One command turns a person's Google Antigravity history into a Spotify Wrapped s
    node --version
    ```
 
-2. Build the Wrapped. Pass any options the user gave (`--year`, `--name`, `--data`, `--out`, `--no-open`). The script prints progress to stderr and the finished HTML path to stdout, then opens the page in their default browser.
+2. Build the Wrapped. Pass any options the user gave (`--year`, `--name`, `--surface`, `--data`, `--out`, `--no-open`). The script prints progress to stderr and the finished HTML path to stdout, then opens the page in their default browser.
 
    ```bash
    node "<this skill folder>/scripts/wrapped.mjs"
@@ -30,7 +30,8 @@ One command turns a person's Google Antigravity history into a Spotify Wrapped s
 
    - `--no-open` skips opening the browser.
    - `--out <dir>` changes the output folder (default `~/antigravity-wrapped/`).
-   - `--data <dir>` overrides the Antigravity data folder (default `~/.gemini/antigravity` or `ANTIGRAVITY_DATA_DIR`).
+   - `--surface <all|app|cli|ide>` filters to a specific surface (by default it scans Antigravity App, Antigravity CLI `agy`, and Antigravity IDE under `~/.gemini/antigravity*`).
+   - `--data <dir>` overrides the Antigravity data folder(s) (default: auto-scans `~/.gemini/antigravity`, `~/.gemini/antigravity-cli`, and `~/.gemini/antigravity-ide`).
    - `--year 2025` builds an earlier year if history reaches back that far.
 
 3. Read the JSON written next to the page (`antigravity-wrapped-<year>.json`) and give the user a short teaser without spoiling the reveals: their active hours, top model, and that a personality is waiting at the end. Give the page path and tell them to turn sound on and tap through.
@@ -45,6 +46,6 @@ Controls: tap the right side to advance, left side to go back, press and hold to
 
 ## Privacy
 
-- Reads `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript_full.jsonl` (falling back to `transcript.jsonl`), `conversation_summaries.db`, and `annotations/*.pbtxt` strictly read-only. Nothing leaves the machine.
+- Reads `~/.gemini/antigravity`, `~/.gemini/antigravity-cli`, and `~/.gemini/antigravity-ide` (`brain/<id>/.system_generated/logs/transcript*.jsonl`, `conversation_summaries.db`, `annotations/*.pbtxt`, `chapter_titles/*.pb`, and CLI `cache/last_conversations.json`) strictly read-only. Nothing leaves the machine.
 - The HTML story shows the first prompt of the year, project folder names, and the longest session title. The exported PNG share card omits prompt text, project names, and conversation titles so it is safe to share publicly.
 - Mention this if the user asks whether the share card is safe to post.

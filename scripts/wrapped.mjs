@@ -10,11 +10,17 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { execSync, spawn, spawnSync } from 'node:child_process';
-import { loadMetadata } from './metadata.mjs';
+import { loadMetadataMulti } from './metadata.mjs';
 import { dayKey } from './common.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
+
+const SURFACE_LABELS = {
+  app: 'Antigravity App',
+  cli: 'Antigravity CLI',
+  ide: 'Antigravity IDE',
+};
 
 // ---------- args ----------
 const argv = process.argv.slice(2);
@@ -26,61 +32,123 @@ Usage:
   node scripts/wrapped.mjs [options]
 
 Options:
-  --year <YYYY>   Recap a specific year (default: current year)
-  --name <Name>   Override the first name shown on the cover & share card
-  --data <path>   Override Antigravity data dir (default: ~/.gemini/antigravity)
-  --out <dir>     Output directory (default: ~/antigravity-wrapped)
-  --no-open       Generate HTML and JSON without launching the browser
-  -h, --help      Show this help message`);
+  --year <YYYY>            Recap a specific year (default: current year)
+  --name <Name>            Override the first name shown on the cover & share card
+  --surface <all|app|cli|ide>  Filter by surface (default: all)
+  --data <path[,path...]>  Override Antigravity data dir(s) (default: auto-scans App, CLI & IDE under ~/.gemini)
+  --out <dir>              Output directory (default: ~/antigravity-wrapped)
+  --no-open                Generate HTML and JSON without launching the browser
+  -h, --help               Show this help message`);
   process.exit(0);
 }
 const arg = (name, def) => {
   const i = argv.indexOf('--' + name);
   return i === -1 ? def : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : true);
 };
+const argAll = name => {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--' + name && argv[i + 1] && !argv[i + 1].startsWith('--')) out.push(argv[i + 1]);
+  }
+  return out;
+};
 const YEAR = Number(arg('year', new Date().getFullYear()));
 const OPEN = !argv.includes('--no-open');
-const AG_DIR = path.resolve(String(arg('data', process.env.ANTIGRAVITY_DATA_DIR || path.join(os.homedir(), '.gemini', 'antigravity'))));
+const SURFACE_FILTER = String(arg('surface', 'all')).toLowerCase();
 const OUT_DIR = path.resolve(String(arg('out', path.join(os.homedir(), 'antigravity-wrapped'))));
 const log = (...a) => process.stderr.write(a.join(' ') + '\n');
 
+function inferSurfaceFromDir(dirPath) {
+  const base = path.basename(dirPath).toLowerCase();
+  if (base.includes('cli') || base === '.agy') return 'cli';
+  if (base.includes('ide')) return 'ide';
+  return 'app';
+}
+
+const explicitDataArgs = argAll('data');
+const envData = process.env.ANTIGRAVITY_DATA_DIR;
+const rawRoots = explicitDataArgs.length
+  ? explicitDataArgs.flatMap(v => v.split(',')).map(s => s.trim()).filter(Boolean).map(p => {
+      const dir = path.resolve(p);
+      return { surface: inferSurfaceFromDir(dir), dir };
+    })
+  : envData
+    ? envData.split(',').map(s => s.trim()).filter(Boolean).map(p => {
+        const dir = path.resolve(p);
+        return { surface: inferSurfaceFromDir(dir), dir };
+      })
+    : [
+        { surface: 'app', dir: path.join(os.homedir(), '.gemini', 'antigravity') },
+        { surface: 'cli', dir: path.join(os.homedir(), '.gemini', 'antigravity-cli') },
+        { surface: 'ide', dir: path.join(os.homedir(), '.gemini', 'antigravity-ide') },
+      ];
+
+// Deduplicate root dirs while keeping surface tags
+const seenDirs = new Set();
+const allRoots = [];
+for (const r of rawRoots) {
+  const norm = r.dir.toLowerCase();
+  if (seenDirs.has(norm)) continue;
+  seenDirs.add(norm);
+  if (fs.existsSync(r.dir)) allRoots.push(r);
+}
+
+if (!allRoots.length) {
+  log(`No Antigravity history found in ~/.gemini/antigravity, ~/.gemini/antigravity-cli, or ~/.gemini/antigravity-ide.`);
+  log(`Run some Antigravity App, CLI (agy), or IDE sessions first, or pass --data <path>.`);
+  process.exit(2);
+}
+
 // ---------- discover transcripts ----------
-const brainDir = path.join(AG_DIR, 'brain');
-if (!fs.existsSync(brainDir)) {
-  log(`No Antigravity history found at ${brainDir}. Run some Antigravity sessions first, or pass --data <path>.`);
-  process.exit(2);
-}
-
-const metaById = await loadMetadata(AG_DIR);
-const items = [];
+const metaById = await loadMetadataMulti(allRoots.map(r => r.dir));
+const itemsById = new Map();
 const hasTranscriptIds = new Set();
-let totalBytes = 0;
 
-for (const ent of fs.readdirSync(brainDir, { withFileTypes: true })) {
-  if (!ent.isDirectory()) continue;
-  const convId = ent.name;
-  const logsDir = path.join(brainDir, convId, '.system_generated', 'logs');
-  const fullPath = path.join(logsDir, 'transcript_full.jsonl');
-  const compactPath = path.join(logsDir, 'transcript.jsonl');
-  const file = fs.existsSync(fullPath) ? fullPath : (fs.existsSync(compactPath) ? compactPath : null);
-  if (!file) continue;
-  hasTranscriptIds.add(convId);
-  try {
-    const st = fs.statSync(file);
-    if (new Date(st.mtimeMs).getFullYear() < YEAR) continue;
-    items.push({ convId, file, size: st.size, meta: metaById[convId] || null });
-    totalBytes += st.size;
-  } catch {}
+function resolveSurface(rootSurface, meta) {
+  if (meta?.fromCliCache || /\b(cli|terminal|agy)\b/i.test(meta?.source || '')) return 'cli';
+  if (/\bide\b/i.test(meta?.source || '')) return 'ide';
+  return rootSurface;
 }
 
+for (const root of allRoots) {
+  const brainDir = path.join(root.dir, 'brain');
+  if (!fs.existsSync(brainDir)) continue;
+  for (const ent of fs.readdirSync(brainDir, { withFileTypes: true })) {
+    if (!ent.isDirectory()) continue;
+    const convId = ent.name;
+    const logsDir = path.join(brainDir, convId, '.system_generated', 'logs');
+    const fullPath = path.join(logsDir, 'transcript_full.jsonl');
+    const compactPath = path.join(logsDir, 'transcript.jsonl');
+    const file = fs.existsSync(fullPath) ? fullPath : (fs.existsSync(compactPath) ? compactPath : null);
+    if (!file) continue;
+    hasTranscriptIds.add(convId);
+    const meta = metaById[convId] || null;
+    const surface = resolveSurface(root.surface, meta);
+    if (SURFACE_FILTER !== 'all' && surface !== SURFACE_FILTER) continue;
+    try {
+      const st = fs.statSync(file);
+      if (new Date(st.mtimeMs).getFullYear() < YEAR) continue;
+      const prev = itemsById.get(convId);
+      if (!prev || st.size > prev.size || (st.size === prev.size && st.mtimeMs > prev.mtimeMs)) {
+        itemsById.set(convId, { convId, file, size: st.size, mtimeMs: st.mtimeMs, meta, surface });
+      }
+    } catch {}
+  }
+}
+
+const items = [...itemsById.values()];
 const totalFiles = items.length;
+const totalBytes = items.reduce((a, it) => a + it.size, 0);
 if (!totalFiles) {
-  log(`\nNo Antigravity sessions from ${YEAR} were found in ${brainDir}, so there's nothing to wrap yet.`);
-  log(`Use Antigravity for a few days and run this again. Older years: add --year ${YEAR - 1}.`);
+  log(`\nNo Antigravity sessions from ${YEAR}${SURFACE_FILTER !== 'all' ? ` for surface "${SURFACE_FILTER}"` : ''} were found, so there's nothing to wrap yet.`);
+  log(`Use Antigravity App, CLI (agy), or IDE for a few days and run this again. Older years: add --year ${YEAR - 1}.`);
   process.exit(2);
 }
 
-log(`Antigravity Wrapped ${YEAR}: reading ${totalFiles} conversation logs (${(totalBytes / 1e6).toFixed(1)} MB) from ${brainDir}`);
+const foundCounts = {};
+for (const it of items) foundCounts[it.surface] = (foundCounts[it.surface] || 0) + 1;
+const foundSummary = Object.entries(foundCounts).map(([k, n]) => `${SURFACE_LABELS[k] || k} (${n})`).join(', ');
+log(`Antigravity Wrapped ${YEAR}: reading ${totalFiles} conversation logs (${(totalBytes / 1e6).toFixed(1)} MB) across ${foundSummary}`);
 
 // ---------- scan in parallel ----------
 const nWorkers = Math.max(1, Math.min(8, (os.cpus()?.length || 2) - 1, totalFiles));
@@ -88,7 +156,7 @@ const buckets = Array.from({ length: nWorkers }, () => ({ items: [], size: 0 }))
 items.sort((a, b) => b.size - a.size);
 for (const it of items) {
   const b = buckets.reduce((m, x) => (x.size < m.size ? x : m));
-  b.items.push({ convId: it.convId, file: it.file, meta: it.meta });
+  b.items.push({ convId: it.convId, file: it.file, meta: it.meta, surface: it.surface });
   b.size += it.size;
 }
 
@@ -157,7 +225,7 @@ A.days ||= {};
 A.models ||= {};
 
 if (!A.prompts) {
-  log(`\nNo Antigravity user prompts from ${YEAR} were found in ${brainDir}.`);
+  log(`\nNo Antigravity user prompts from ${YEAR}${SURFACE_FILTER !== 'all' ? ` for surface "${SURFACE_FILTER}"` : ''} were found.`);
   log(`Older years: add --year ${YEAR - 1}.`);
   process.exit(2);
 }
@@ -208,23 +276,9 @@ function reattributeUnknown(targetModel, stats) {
 
 // ---------- legacy pre-JSONL session discovery (.pb / .db / bare brain dirs) ----------
 let legacySessions = 0;
+const legacyBySurface = {};
 {
-  const convDir = path.join(AG_DIR, 'conversations');
-  const legacyIds = new Set();
-  if (fs.existsSync(convDir)) {
-    try {
-      for (const f of fs.readdirSync(convDir)) {
-        if (f.endsWith('.pb') || f.endsWith('.db')) legacyIds.add(f.slice(0, -3));
-      }
-    } catch {}
-  }
-  try {
-    for (const ent of fs.readdirSync(brainDir, { withFileTypes: true })) {
-      if (ent.isDirectory() && ent.name !== 'tempmediaStorage') legacyIds.add(ent.name);
-    }
-  } catch {}
-  for (const id of Object.keys(metaById)) legacyIds.add(id);
-
+  const seenLegacyIds = new Set();
   const fileEarliestMs = p => {
     try {
       const st = fs.statSync(p);
@@ -234,20 +288,47 @@ let legacySessions = 0;
     }
   };
 
-  for (const id of legacyIds) {
-    if (hasTranscriptIds.has(id)) continue;
-    const m = metaById[id];
-    if (m?.isSubagent) continue;
-    const ts = m?.lastUserInputMs || m?.lastModifiedMs || m?.lastViewMs
-      || fileEarliestMs(path.join(convDir, id + '.pb'))
-      || fileEarliestMs(path.join(convDir, id + '.db'))
-      || fileEarliestMs(path.join(brainDir, id));
-    if (!ts || new Date(ts).getFullYear() !== YEAR) continue;
-    legacySessions++;
-    const k = dayKey(new Date(ts));
-    const dd = (A.days[k] ||= { prompts: 0, msgs: 0, minutes: 0, tokens: 0, sessions: 0, turnsTotal: 0, turnsWithTokens: 0 });
-    dd.sessions++;
-    dd.legacy = true;
+  for (const root of allRoots) {
+    const convDir = path.join(root.dir, 'conversations');
+    const brainDir = path.join(root.dir, 'brain');
+    const legacyIds = new Set();
+    if (fs.existsSync(convDir)) {
+      try {
+        for (const f of fs.readdirSync(convDir)) {
+          if (f.endsWith('.pb') || f.endsWith('.db')) legacyIds.add(f.slice(0, -3));
+        }
+      } catch {}
+    }
+    if (fs.existsSync(brainDir)) {
+      try {
+        for (const ent of fs.readdirSync(brainDir, { withFileTypes: true })) {
+          if (ent.isDirectory() && ent.name !== 'tempmediaStorage') legacyIds.add(ent.name);
+        }
+      } catch {}
+    }
+    if (root === allRoots[0]) {
+      for (const id of Object.keys(metaById)) legacyIds.add(id);
+    }
+
+    for (const id of legacyIds) {
+      if (hasTranscriptIds.has(id) || seenLegacyIds.has(id)) continue;
+      const m = metaById[id];
+      if (m?.isSubagent) continue;
+      const surface = resolveSurface(root.surface, m);
+      if (SURFACE_FILTER !== 'all' && surface !== SURFACE_FILTER) continue;
+      const ts = m?.lastUserInputMs || m?.lastModifiedMs || m?.lastViewMs
+        || fileEarliestMs(path.join(convDir, id + '.pb'))
+        || fileEarliestMs(path.join(convDir, id + '.db'))
+        || fileEarliestMs(path.join(brainDir, id));
+      if (!ts || new Date(ts).getFullYear() !== YEAR) continue;
+      seenLegacyIds.add(id);
+      legacySessions++;
+      legacyBySurface[surface] = (legacyBySurface[surface] || 0) + 1;
+      const k = dayKey(new Date(ts));
+      const dd = (A.days[k] ||= { prompts: 0, msgs: 0, minutes: 0, tokens: 0, sessions: 0, turnsTotal: 0, turnsWithTokens: 0 });
+      dd.sessions++;
+      dd.legacy = true;
+    }
   }
 }
 
@@ -444,6 +525,31 @@ for (const s of sessionsMain) {
 }
 const projects = Object.values(projMap).sort((a, b) => b.minutes - a.minutes || b.prompts - a.prompts);
 
+const surfMap = {};
+for (const s of sessionsMain) {
+  const k = s.surface || 'app';
+  const entry = (surfMap[k] ||= { key: k, name: SURFACE_LABELS[k] || k, sessions: 0, prompts: 0, minutes: 0 });
+  entry.sessions++;
+  entry.prompts += s.prompts;
+  entry.minutes += s.activeMin;
+}
+for (const [k, n] of Object.entries(legacyBySurface)) {
+  const entry = (surfMap[k] ||= { key: k, name: SURFACE_LABELS[k] || k, sessions: 0, prompts: 0, minutes: 0 });
+  entry.sessions += n;
+}
+const totalSurfSessions = Object.values(surfMap).reduce((a, s) => a + s.sessions, 0) || 1;
+const surfaces = Object.values(surfMap)
+  .filter(s => s.sessions > 0)
+  .sort((a, b) => b.sessions - a.sessions || b.minutes - a.minutes)
+  .map(s => ({
+    key: s.key,
+    name: s.name,
+    sessions: s.sessions,
+    prompts: s.prompts,
+    hours: Math.round(s.minutes / 6) / 10,
+    share: s.sessions / totalSurfSessions,
+  }));
+
 const caseMap = {};
 for (const s of sessionsMain) {
   const c = (caseMap[s.cat] ||= { name: s.cat, sessions: 0, prompts: 0 });
@@ -609,6 +715,7 @@ const data = {
     effectiveTokenDays: Math.round(effectiveTokenDays * 10) / 10,
     modelCoverage,
     unattributedTurns: unknownMsgs,
+    surfaces: surfaces.map(s => s.key),
   },
   totals: {
     sessions: sessionsMain.length + legacySessions,
@@ -656,6 +763,7 @@ const data = {
   models: models.slice(0, 6),
   apiCosts,
   topTokenModel,
+  surfaces,
   projects: projects.slice(0, 5).map(p => ({
     name: p.name,
     hours: Math.round(p.minutes / 6) / 10,

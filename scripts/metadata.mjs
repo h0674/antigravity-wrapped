@@ -45,7 +45,7 @@ function unescapePbtxtString(s) {
 }
 
 async function queryDb(dbPath) {
-  const qSummaries = 'SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth, step_count, last_modified_time, last_user_input_time FROM conversation_summaries';
+  const qSummaries = 'SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth, step_count, last_modified_time, last_user_input_time, source FROM conversation_summaries';
   const qParents = 'SELECT conversation_id, parent_id FROM conversation_parents';
 
   // Strategy 1: built-in node:sqlite (Node 22.5+)
@@ -128,6 +128,8 @@ export async function loadMetadata(agDir) {
     isSubagent: false,
     parentId: null,
     planExecute: false,
+    source: null,
+    fromCliCache: false,
     stepCount: 0,
     lastModifiedMs: 0,
     lastUserInputMs: 0,
@@ -140,6 +142,7 @@ export async function loadMetadata(agDir) {
     for (const r of summaries) {
       const m = ensure(r.conversation_id);
       if (r.title) m.title = String(r.title).trim();
+      if (r.source) m.source = String(r.source).trim();
       if (r.step_count) m.stepCount = Number(r.step_count) || 0;
       if (r.last_modified_time) {
         const ms = Date.parse(r.last_modified_time);
@@ -209,5 +212,51 @@ export async function loadMetadata(agDir) {
     }
   }
 
+  // Antigravity CLI stores workspace -> last conversation ID in cache/last_conversations.json
+  const cliCachePath = path.join(agDir, 'cache', 'last_conversations.json');
+  if (fs.existsSync(cliCachePath)) {
+    try {
+      const cache = JSON.parse(fs.readFileSync(cliCachePath, 'utf8'));
+      if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
+        for (const [wsPath, convId] of Object.entries(cache)) {
+          if (typeof convId !== 'string' || !convId.trim()) continue;
+          const m = ensure(convId.trim());
+          m.fromCliCache = true;
+          if (!m.workspacePath && wsPath) {
+            m.workspacePath = wsPath;
+            m.projectName = projectFromPath(wsPath);
+          }
+        }
+      }
+    } catch {}
+  }
+
   return metaById;
+}
+
+export async function loadMetadataMulti(dirs) {
+  const merged = {};
+  for (const dir of dirs) {
+    const part = await loadMetadata(dir);
+    for (const [id, m] of Object.entries(part)) {
+      const cur = merged[id];
+      if (!cur) {
+        merged[id] = m;
+        continue;
+      }
+      cur.title ||= m.title;
+      cur.workspacePath ||= m.workspacePath;
+      cur.projectName ||= m.projectName;
+      cur.parentId ||= m.parentId;
+      cur.source ||= m.source;
+      cur.isSubagent = cur.isSubagent || m.isSubagent;
+      cur.planExecute = cur.planExecute || m.planExecute;
+      cur.fromCliCache = cur.fromCliCache || m.fromCliCache;
+      cur.stepCount = Math.max(cur.stepCount || 0, m.stepCount || 0);
+      cur.lastModifiedMs = Math.max(cur.lastModifiedMs || 0, m.lastModifiedMs || 0);
+      cur.lastUserInputMs = Math.max(cur.lastUserInputMs || 0, m.lastUserInputMs || 0);
+      cur.lastViewMs = Math.max(cur.lastViewMs || 0, m.lastViewMs || 0);
+    }
+  }
+  return merged;
 }

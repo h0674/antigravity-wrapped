@@ -156,7 +156,7 @@ function extractUserPrompt(raw) {
     .trim();
 }
 
-function processConversation({ convId, file, meta }) {
+function processConversation({ convId, file, meta, surface }) {
   let stat;
   try { stat = fs.statSync(file); } catch { return; }
   A.files++;
@@ -166,6 +166,7 @@ function processConversation({ convId, file, meta }) {
 
   const S = {
     id: convId,
+    surface: surface || 'app',
     project: meta?.projectName || null,
     title: meta?.title || null,
     isSub: isSubKnown,
@@ -514,6 +515,7 @@ function processConversation({ convId, file, meta }) {
 
   const sd = new Date(S.start);
   A.sessions.push({
+    surface: S.surface,
     project: S.project || null,
     start: S.start,
     end: S.end,

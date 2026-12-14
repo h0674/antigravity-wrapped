@@ -218,6 +218,10 @@ const DEMO = {
     { name: "Orchestrator Neon", tokens: 58421215, rates: { input: 2.5, output: 15, cacheRead: 0.25 }, usd: 85, cacheSavedUsd: 105 },
   ],
   topTokenModel: { name: "Gemini 4 Hydrogen", tokens: 610000000, share: 0.36 },
+  surfaces: [
+    { key: "app", name: "Antigravity App", sessions: 64, prompts: 430, hours: 96, share: 0.67 },
+    { key: "cli", name: "Antigravity CLI", sessions: 32, prompts: 210, hours: 46, share: 0.33 },
+  ],
   projects: [
     { name: "saas-dashboard", hours: 44.2, sessions: 20, prompts: 180 },
     { name: "api-gateway", hours: 28.6, sessions: 12, prompts: 115 },
@@ -590,6 +594,7 @@ add({
     <div class="spacer"></div>
     <div class="h3 a" style="--d:1.6s">That's ${hours >= 48 ? fmt(Math.round(hours / 24)) + ' full days' : hours >= 8 ? Math.round(hours / 8) + ' full workdays' : 'a solid start'}.</div>
     ${T.agentHours > hours * 1.15 ? `<div class="body a mt2" style="--d:2.2s">And because you ran conversations side by side, Antigravity logged <b>${fmt(T.agentHours)} agent hours</b> of work for you.</div>` : ''}
+    ${(D.surfaces || []).length > 1 ? `<div class="small a mt2" style="--d:2.5s;opacity:.85">Across ${D.surfaces.map(s => `${esc(s.name)} (${s.hours >= 1 ? fmt(s.hours) + 'h' : plural(s.sessions, 'session')})`).join(' · ')}</div>` : ''}
   </div>`
 });
 
